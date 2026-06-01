@@ -53,9 +53,13 @@ export async function vkAuth(req, _res, next) {
     if (fallback) vkUserId = fallback;
   }
 
+  const safeDecode = (v) => {
+    try { return decodeURIComponent(v || ''); } catch { return v || ''; }
+  };
+
   if (vkUserId) {
-    firstName = req.header('X-User-First-Name') || '';
-    lastName = req.header('X-User-Last-Name') || '';
+    firstName = safeDecode(req.header('X-User-First-Name'));
+    lastName = safeDecode(req.header('X-User-Last-Name'));
     const avatar = req.header('X-User-Avatar') || '';
 
     await query(

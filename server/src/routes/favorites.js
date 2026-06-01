@@ -7,11 +7,14 @@ export const favoritesRouter = Router();
 favoritesRouter.get('/', requireAuth, async (req, res) => {
   const { rows } = await query(
     `SELECT p.*, true AS is_favorite,
+            COALESCE(c.name, p.category, '') AS category_name,
+            COALESCE(c.image_url, '') AS category_image_url,
             COALESCE(u.first_name,'') AS owner_first_name,
             COALESCE(u.last_name,'')  AS owner_last_name,
             COALESCE(u.avatar,'')     AS owner_avatar
      FROM favorites f
      JOIN products p ON p.id = f.product_id
+     LEFT JOIN categories c ON c.slug = p.category
      LEFT JOIN users u ON u.id = p.owner_id
      WHERE f.user_id = $1
      ORDER BY f.created_at DESC`,

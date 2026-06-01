@@ -2,121 +2,201 @@ import React, { useEffect, useState, useCallback } from 'react';
 import bridge from '@vkontakte/vk-bridge';
 import {
   SplitLayout, SplitCol, View, Panel, PanelHeader, PanelHeaderBack,
-  Epic, Tabbar, TabbarItem, ScreenSpinner, Snackbar, Avatar,
+  Epic, Tabbar, TabbarItem, Snackbar, Avatar, Counter,
 } from '@vkontakte/vkui';
 import {
-  Icon28ShoppingCartOutline, Icon28FavoriteOutline,
-  Icon28UserCircleOutline, Icon28AddOutline,
+  Icon28ShoppingCartOutline, Icon28GridLayoutOutline,
+  Icon28UserCircleOutline, Icon28AddOutline, Icon28HomeOutline,
 } from '@vkontakte/icons';
 
 import Showcase from './panels/Showcase.jsx';
+import Catalog from './panels/Catalog.jsx';
 import ProductDetail from './panels/ProductDetail.jsx';
-import Favorites from './panels/Favorites.jsx';
 import Profile from './panels/Profile.jsx';
 import AdminCreate from './panels/AdminCreate.jsx';
+import Cart from './panels/Cart.jsx';
 
 import { api, setLaunchParams, setUser as setApiUser } from './api/client.js';
+import { addToCart, useCart } from './cart.js';
+
+const OPERATOR_VK_DOMAIN = 'kim_ksenya';
+const OPERATOR_CHAT_URL = `https://vk.me/${OPERATOR_VK_DOMAIN}`;
+const OPERATOR_PROFILE_URL = `https://vk.com/${OPERATOR_VK_DOMAIN}`;
+
+const DETAIL_PANEL = {
+  feed: 'detail',
+  catalog: 'cdetail',
+  profile: 'pdetail',
+};
 
 export default function App() {
   const [activeStory, setActiveStory] = useState('feed');
-  const [activePanel, setActivePanel] = useState('list');
-  const [history, setHistory] = useState(['list']);
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [editProduct, setEditProduct] = useState(null);
+  const [feedHistory, setFeedHistory] = useState(['list']);
+  const [catalogHistory, setCatalogHistory] = useState(['catalog']);
+  const [profileHistory, setProfileHistory] = useState(['profile']);
   const [me, setMe] = useState(null);
   const [user, setUser] = useState(null);
-  const [popout, setPopout] = useState(<ScreenSpinner state="loading" />);
+  const [popout] = useState(null);
   const [snackbar, setSnackbar] = useState(null);
+  const cart = useCart();
+
+  const isAdmin = Boolean(me?.is_admin);
 
   useEffect(() => {
-    (async () => {
-      try {
-        try {
-          const u = await bridge.send('VKWebAppGetUserInfo');
-          setUser(u);
-          setApiUser(u);
-        } catch {
-          /* not in VK */
-        }
-        const lp = window.location.search.startsWith('?')
-          ? window.location.search.slice(1)
-          : window.location.search;
-        if (lp) setLaunchParams(lp);
+    const lp = window.location.search.startsWith('?')
+      ? window.location.search.slice(1)
+      : window.location.search;
+    if (lp) setLaunchParams(lp);
 
-        const meResp = await api.me().catch(() => null);
-        setMe(meResp);
-      } finally {
-        setPopout(null);
-      }
-    })();
+    const userPromise = Promise.race([
+      bridge.send('VKWebAppGetUserInfo'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500)),
+    ]);
+
+    userPromise
+      .then((u) => {
+        setUser(u);
+        setApiUser(u);
+        return api.me().then((meResp) => setMe(meResp)).catch(() => {});
+      })
+      .catch(() => {
+        api.me().then((meResp) => setMe(meResp)).catch(() => {});
+      });
   }, []);
 
-  const go = useCallback((panel, productId = null) => {
-    setSelectedProduct(productId);
-    setActivePanel(panel);
-    setHistory((h) => [...h, panel]);
+  const setHistoryFor = useCallback((story, updater) => {
+    if (story === 'feed') setFeedHistory(updater);
+    else if (story === 'catalog') setCatalogHistory(updater);
+    else if (story === 'profile') setProfileHistory(updater);
   }, []);
 
-  const goBack = useCallback(() => {
-    setHistory((h) => {
-      if (h.length <= 1) return h;
-      const next = h.slice(0, -1);
-      setActivePanel(next[next.length - 1]);
-      return next;
+  const openProduct = useCallback((id) => {
+    setSelectedProduct(id);
+    setActiveStory((story) => {
+      const target = DETAIL_PANEL[story] ? story : 'feed';
+      const panel = DETAIL_PANEL[target];
+      setHistoryFor(target, (h) => (h[h.length - 1] === panel ? h : [...h, panel]));
+      return target;
     });
-  }, []);
+  }, [setHistoryFor]);
+
+  const goBack = useCallback((story) => {
+    setHistoryFor(story, (h) => (h.length <= 1 ? h : h.slice(0, -1)));
+  }, [setHistoryFor]);
 
   const onStory = useCallback((e) => {
     const story = e.currentTarget.dataset.story;
     setActiveStory(story);
-    if (story === 'feed') { setActivePanel('list'); setHistory(['list']); }
-    if (story === 'favorites') { setActivePanel('favs'); setHistory(['favs']); }
-    if (story === 'profile') { setActivePanel('profile'); setHistory(['profile']); }
-    if (story === 'add') { setActivePanel('add'); setHistory(['add']); }
-  }, []);
+    if (story === 'feed') setFeedHistory(['list']);
+    if (story === 'catalog') setCatalogHistory(['catalog']);
+    if (story === 'profile') setProfileHistory(['profile']);
+    if (story === 'add' && !editProduct) setEditProduct(null);
+  }, [editProduct]);
 
   const showSnack = useCallback((text) => {
     setSnackbar(
-      <Snackbar onClose={() => setSnackbar(null)} duration={2200}>
+      <Snackbar onClose={() => setSnackbar(null)} duration={3200}>
         {text}
       </Snackbar>
     );
   }, []);
 
-  const openChat = useCallback(async (vkId) => {
-    if (!vkId) {
-      showSnack('У этого объявления не указан контакт продавца');
-      return;
-    }
-    try {
-      await bridge.send('VKWebAppOpenWebView', { url: `https://vk.com/write${vkId}` });
-    } catch {
-      window.open(`https://vk.com/write${vkId}`, '_blank');
-    }
+  const addProductToCart = useCallback((product) => {
+    addToCart(product, 1);
+    showSnack(`Добавлено в корзину: ${product.title}`);
   }, [showSnack]);
+
+  const goToCart = useCallback(() => {
+    setActiveStory('cart');
+  }, []);
+
+  const startEditProduct = useCallback((product) => {
+    setEditProduct(product);
+    setActiveStory('add');
+  }, []);
+
+  const openChat = useCallback((customUrl) => {
+    const url = typeof customUrl === 'string' && customUrl.startsWith('http')
+      ? customUrl
+      : OPERATOR_CHAT_URL;
+    const fallbackUrl = OPERATOR_PROFILE_URL;
+
+    let opened = null;
+    try {
+      opened = window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      opened = null;
+    }
+
+    if (opened) return;
+
+    bridge
+      .send('VKWebAppOpenWebView', { url })
+      .catch(() => bridge.send('VKWebAppOpenWebView', { url: fallbackUrl }))
+      .catch(() => {
+        try {
+          (window.top || window).location.href = url;
+        } catch {
+          window.location.href = fallbackUrl;
+        }
+        showSnack(`Откройте чат вручную: vk.me/${OPERATOR_VK_DOMAIN}`);
+      });
+  }, [showSnack]);
+
+  const handleCheckout = useCallback((order, _messageText, copied) => {
+    showSnack(
+      copied
+        ? `Заказ № ${order.id} оформлен. Текст со ссылкой скопирован — вставьте в чат оператору.`
+        : `Заказ № ${order.id} оформлен. Откройте чат с оператором и пришлите ссылку: ${order.public_url}`
+    );
+    openChat();
+  }, [showSnack, openChat]);
+
+  const detailNode = (onBack) => (
+    <ProductDetail
+      productId={selectedProduct}
+      me={me}
+      onOpenChat={openChat}
+      onAddToCart={addProductToCart}
+      onGoToCart={goToCart}
+      onEdit={startEditProduct}
+      onDeleted={() => { showSnack('Объявление удалено'); onBack(); }}
+      onSnack={showSnack}
+    />
+  );
 
   const tabbar = (
     <Tabbar>
       <TabbarItem
         onClick={onStory} data-story="feed" selected={activeStory === 'feed'}
-        text="Витрина"
+        label="Витрина"
+      >
+        <Icon28HomeOutline />
+      </TabbarItem>
+      <TabbarItem
+        onClick={onStory} data-story="catalog" selected={activeStory === 'catalog'}
+        label="Каталог"
+      >
+        <Icon28GridLayoutOutline />
+      </TabbarItem>
+      <TabbarItem
+        onClick={onStory} data-story="cart" selected={activeStory === 'cart'}
+        label="Корзина"
+        indicator={cart.count > 0 ? <Counter size="s" mode="prominent">{cart.count}</Counter> : undefined}
       >
         <Icon28ShoppingCartOutline />
       </TabbarItem>
       <TabbarItem
-        onClick={onStory} data-story="favorites" selected={activeStory === 'favorites'}
-        text="Избранное"
-      >
-        <Icon28FavoriteOutline />
-      </TabbarItem>
-      <TabbarItem
         onClick={onStory} data-story="add" selected={activeStory === 'add'}
-        text="Добавить"
+        label="Добавить"
       >
         <Icon28AddOutline />
       </TabbarItem>
       <TabbarItem
         onClick={onStory} data-story="profile" selected={activeStory === 'profile'}
-        text="Профиль"
+        label="Профиль"
       >
         {user?.photo_200
           ? <Avatar size={28} src={user.photo_200} />
@@ -129,54 +209,107 @@ export default function App() {
     <SplitLayout popout={popout}>
       <SplitCol>
         <Epic activeStory={activeStory} tabbar={tabbar}>
-          <View id="feed" activePanel={activePanel === 'detail' ? 'detail' : 'list'} history={history} onSwipeBack={goBack}>
+          <View
+            id="feed"
+            activePanel={feedHistory[feedHistory.length - 1]}
+            history={feedHistory}
+            onSwipeBack={() => goBack('feed')}
+          >
             <Panel id="list">
               <PanelHeader>Витрина</PanelHeader>
               <Showcase
-                onOpen={(id) => go('detail', id)}
+                onOpen={openProduct}
+                onAddToCart={addProductToCart}
+                onGoToCart={goToCart}
                 onSnack={showSnack}
               />
             </Panel>
             <Panel id="detail">
-              <PanelHeader before={<PanelHeaderBack onClick={goBack} />}>
+              <PanelHeader before={<PanelHeaderBack onClick={() => goBack('feed')} />}>
                 Объявление
               </PanelHeader>
-              <ProductDetail
-                productId={selectedProduct}
-                onOpenChat={openChat}
-                onSnack={showSnack}
-              />
+              {detailNode(() => goBack('feed'))}
             </Panel>
           </View>
 
-          <View id="favorites" activePanel="favs">
-            <Panel id="favs">
-              <PanelHeader>Избранное</PanelHeader>
-              <Favorites onOpen={(id) => { setActiveStory('feed'); go('detail', id); }} />
+          <View
+            id="catalog"
+            activePanel={catalogHistory[catalogHistory.length - 1]}
+            history={catalogHistory}
+            onSwipeBack={() => goBack('catalog')}
+          >
+            <Panel id="catalog">
+              <PanelHeader>Каталог</PanelHeader>
+              <Catalog
+                onOpen={openProduct}
+                onAddToCart={addProductToCart}
+                onGoToCart={goToCart}
+                onSnack={showSnack}
+              />
+            </Panel>
+            <Panel id="cdetail">
+              <PanelHeader before={<PanelHeaderBack onClick={() => goBack('catalog')} />}>
+                Объявление
+              </PanelHeader>
+              {detailNode(() => goBack('catalog'))}
+            </Panel>
+          </View>
+
+          <View id="cart" activePanel="cart">
+            <Panel id="cart">
+              <PanelHeader>Корзина</PanelHeader>
+              <Cart
+                user={user}
+                onSnack={showSnack}
+                onCheckout={handleCheckout}
+                onOpen={(id) => { setActiveStory('feed'); openProduct(id); }}
+              />
             </Panel>
           </View>
 
           <View id="add" activePanel="add">
             <Panel id="add">
-              <PanelHeader>Добавить объявление</PanelHeader>
+              <PanelHeader>{editProduct ? 'Редактирование' : 'Добавить объявление'}</PanelHeader>
               <AdminCreate
                 me={me}
                 user={user}
-                onCreated={() => {
-                  showSnack('Объявление опубликовано');
+                editProduct={editProduct}
+                onCreated={(opts) => {
+                  setEditProduct(null);
+                  showSnack(opts?.pending
+                    ? 'Объявление отправлено на модерацию. Появится после подтверждения.'
+                    : (opts?.edited ? 'Изменения сохранены' : 'Объявление опубликовано'));
                   setActiveStory('feed');
-                  setActivePanel('list');
-                  setHistory(['list']);
+                  setFeedHistory(['list']);
                 }}
+                onCancelEdit={() => { setEditProduct(null); setActiveStory('feed'); }}
                 onSnack={showSnack}
               />
             </Panel>
           </View>
 
-          <View id="profile" activePanel="profile">
+          <View
+            id="profile"
+            activePanel={profileHistory[profileHistory.length - 1]}
+            history={profileHistory}
+            onSwipeBack={() => goBack('profile')}
+          >
             <Panel id="profile">
               <PanelHeader>Профиль</PanelHeader>
-              <Profile user={user} me={me} />
+              <Profile
+                user={user}
+                me={me}
+                isAdmin={isAdmin}
+                onOpen={openProduct}
+                onEdit={startEditProduct}
+                onSnack={showSnack}
+              />
+            </Panel>
+            <Panel id="pdetail">
+              <PanelHeader before={<PanelHeaderBack onClick={() => goBack('profile')} />}>
+                Объявление
+              </PanelHeader>
+              {detailNode(() => goBack('profile'))}
             </Panel>
           </View>
         </Epic>

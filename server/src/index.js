@@ -7,15 +7,21 @@ import { fileURLToPath } from 'node:url';
 
 import { initSchema } from './db.js';
 import { vkAuth, adminIds } from './auth.js';
-import { productsRouter } from './routes/products.js';
+import { productsRouter, renderListingPage } from './routes/products.js';
+import { categoriesRouter } from './routes/categories.js';
 import { favoritesRouter } from './routes/favorites.js';
 import { uploadsRouter, UPLOAD_DIR } from './routes/uploads.js';
+import { ordersRouter, renderOrderPage } from './routes/orders.js';
+import { groupsRouter } from './routes/groups.js';
+import { reviewsRouter } from './routes/reviews.js';
+import { moderationRouter } from './routes/moderation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
 const CLIENT_DIST = path.join(ROOT, 'client', 'dist');
 
 const app = express();
+app.set('trust proxy', true);
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
@@ -30,16 +36,25 @@ app.get('/api/me', (req, res) => {
     vk_user_id: req.vkUserId,
     is_admin: req.isAdmin,
     admin_ids: adminIds,
+    group_id: Number(process.env.VK_GROUP_ID) || null,
   });
 });
 
+app.use('/api/products/:id/reviews', reviewsRouter);
 app.use('/api/products', productsRouter);
+app.use('/api/categories', categoriesRouter);
+app.use('/api/groups', groupsRouter);
 app.use('/api/favorites', favoritesRouter);
 app.use('/api/uploads', uploadsRouter);
+app.use('/api/orders', ordersRouter);
+app.use('/api/moderation', moderationRouter);
+
+app.get('/orders/:id', renderOrderPage);
+app.get('/listing/:id', renderListingPage);
 
 if (fs.existsSync(CLIENT_DIST)) {
   app.use(express.static(CLIENT_DIST, { maxAge: '1h' }));
-  app.get(/^\/(?!api|uploads).*/, (_req, res) => {
+  app.get(/^\/(?!api|uploads|orders\/|listing\/).*/, (_req, res) => {
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
   });
 } else {
