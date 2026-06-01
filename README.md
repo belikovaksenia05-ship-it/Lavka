@@ -58,3 +58,4 @@ npm start             # стартует Express, который раздаёт 
 client/   — React + Vite фронт VK Mini App
 server/   — Express API и раздача собранного фронта
 ```
+"# Lavka" 
